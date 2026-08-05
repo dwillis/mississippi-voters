@@ -26,6 +26,7 @@ uv run msvoters totals [--snapshot YYYY-MM-DD] [--csv DIR]
 uv run msvoters compare [--from DATE] [--to DATE] [--csv DIR]
 uv run msvoters party  [--snapshot DATE] [--since YEARS] [--csv DIR]
 uv run msvoters subset [filters] -o FILE.csv
+uv run msvoters wipe DATE                             # remove ingested data for a snapshot date
 ```
 
 - `totals` defaults to the latest snapshot; reports registered totals by status,
@@ -40,6 +41,10 @@ uv run msvoters subset [filters] -o FILE.csv
   Filters: `--county --city --zip --precinct --cong --senate --house
   --district COL=VALUE --status --registered-after --registered-before --party
   --snapshot`.
+- `wipe` removes a snapshot date's `voters` rows and `ingests` bookkeeping. If
+  the date matches `voting_history`'s current snapshot (it only ever holds
+  the latest cumulative file), it also clears `voting_history` and rebuilds
+  `voter_party`.
 
 The DuckDB file defaults to `data/msvoters.duckdb` (override with `--db PATH`
 or the `MSVOTERS_DB` env var).
