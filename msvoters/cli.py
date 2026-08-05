@@ -227,7 +227,7 @@ def subset_cmd(county, city, zip, precinct, cong, senate, house, district, statu
 
 
 @main.command()
-@click.argument("date_str")
+@click.argument("date_str", metavar="DATE")
 @click.option("--db", "db_path", default=None)
 def wipe(date_str, db_path):
     """Remove ingested data for a snapshot DATE (YYYY-MM-DD)."""
