@@ -2,8 +2,6 @@
 
 import datetime as dt
 
-import duckdb
-
 from msvoters import db, ingest
 from msvoters.ingest import parse_filename_date
 
@@ -56,10 +54,6 @@ def test_rejects_nonmatching_filename():
 
 
 def test_wipe_noop_when_nothing_ingested():
-    con = duckdb.connect(":memory:")
-    db.init_schema(con)
-    con.close()
-
     import tempfile, os
     with tempfile.TemporaryDirectory() as tmp:
         db_path = os.path.join(tmp, "t.duckdb")

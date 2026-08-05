@@ -345,6 +345,10 @@ def ingest(folder: str | Path, db_path, date_override: _dt.date | None = None) -
         con.close()
 
 
+# ---------------------------------------------------------------------------
+# Wipe
+# ---------------------------------------------------------------------------
+
 def wipe(db_path, snapshot_date: _dt.date) -> dict:
     """Remove ingested data for *snapshot_date*.
 
@@ -358,25 +362,32 @@ def wipe(db_path, snapshot_date: _dt.date) -> dict:
     try:
         date_str = snapshot_date.isoformat()
 
-        voters_removed = con.execute(
-            "SELECT COUNT(*) FROM voters WHERE snapshot_date = ?", [date_str]
-        ).fetchone()[0]
-        con.execute("DELETE FROM voters WHERE snapshot_date = ?", [date_str])
+        con.execute("BEGIN")
+        try:
+            voters_removed = con.execute(
+                "SELECT COUNT(*) FROM voters WHERE snapshot_date = ?", [date_str]
+            ).fetchone()[0]
+            con.execute("DELETE FROM voters WHERE snapshot_date = ?", [date_str])
 
-        ingests_removed = con.execute(
-            "SELECT COUNT(*) FROM ingests WHERE snapshot_date = ?", [date_str]
-        ).fetchone()[0]
-        con.execute("DELETE FROM ingests WHERE snapshot_date = ?", [date_str])
+            ingests_removed = con.execute(
+                "SELECT COUNT(*) FROM ingests WHERE snapshot_date = ?", [date_str]
+            ).fetchone()[0]
+            con.execute("DELETE FROM ingests WHERE snapshot_date = ?", [date_str])
 
-        history_removed = None
-        party_rows = None
-        history_matches = con.execute(
-            "SELECT COUNT(*) FROM voting_history WHERE snapshot_date = ?", [date_str]
-        ).fetchone()[0]
-        if history_matches:
-            history_removed = history_matches
-            con.execute("DELETE FROM voting_history WHERE snapshot_date = ?", [date_str])
-            party_rows = rebuild_voter_party(con)
+            history_removed = None
+            party_rows = None
+            history_count = con.execute(
+                "SELECT COUNT(*) FROM voting_history WHERE snapshot_date = ?", [date_str]
+            ).fetchone()[0]
+            if history_count:
+                history_removed = history_count
+                con.execute("DELETE FROM voting_history WHERE snapshot_date = ?", [date_str])
+                party_rows = rebuild_voter_party(con)
+
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
 
         return {
             "date": date_str,
