@@ -2,6 +2,7 @@
 
 import datetime as dt
 
+from msvoters import db, ingest
 from msvoters.ingest import parse_filename_date
 
 
@@ -50,3 +51,67 @@ def test_rejects_nonmatching_filename():
     import pytest
     with pytest.raises(ValueError):
         parse_filename_date("some_other_file.csv")
+
+
+def test_wipe_noop_when_nothing_ingested():
+    import tempfile, os
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = os.path.join(tmp, "t.duckdb")
+        con = db.connect(db_path)
+        db.init_schema(con)
+        con.close()
+
+        summary = ingest.wipe(db_path, dt.date(2026, 8, 3))
+        assert summary["voters_removed"] == 0
+        assert summary["ingests_removed"] == 0
+        assert summary["history_removed"] is None
+        assert summary["party_rows"] is None
+
+
+def test_wipe_removes_voters_history_and_ingests():
+    import tempfile, os
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = os.path.join(tmp, "t.duckdb")
+        con = db.connect(db_path)
+        db.init_schema(con)
+        target = dt.date(2026, 8, 3)
+
+        # voters row for the target date
+        con.execute(
+            "INSERT INTO voters (snapshot_date, voter_id) VALUES (?, ?)",
+            [target.isoformat(), 1],
+        )
+        # ingests bookkeeping for the target date (both kinds)
+        con.execute(
+            "INSERT INTO ingests (snapshot_date, kind, filename, row_count) "
+            "VALUES (?, 'voters', 'f1.csv', 1)",
+            [target.isoformat()],
+        )
+        con.execute(
+            "INSERT INTO ingests (snapshot_date, kind, filename, row_count) "
+            "VALUES (?, 'history', 'f2.csv', 1)",
+            [target.isoformat()],
+        )
+        # voting_history currently holding the target date, with one primary
+        con.execute(
+            "INSERT INTO voting_history "
+            "(snapshot_date, voter_id, election_name, election_type, election_date, party) "
+            "VALUES (?, 1, 'Primary 2020', 'Primary', ?, 'Democrat')",
+            [target.isoformat(), dt.date(2020, 3, 10).isoformat()],
+        )
+        ingest.rebuild_voter_party(con)
+        assert con.execute("SELECT COUNT(*) FROM voter_party").fetchone()[0] == 1
+        con.close()
+
+        summary = ingest.wipe(db_path, target)
+        assert summary["voters_removed"] == 1
+        assert summary["ingests_removed"] == 2
+        assert summary["history_removed"] == 1
+        assert summary["party_rows"] == 0
+
+        con = db.connect(db_path)
+        assert con.execute("SELECT COUNT(*) FROM voters").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM ingests").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM voting_history").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM voter_party").fetchone()[0] == 0
+        con.close()

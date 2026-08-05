@@ -226,5 +226,25 @@ def subset_cmd(county, city, zip, precinct, cong, senate, house, district, statu
         con.close()
 
 
+@main.command()
+@click.argument("date_str", metavar="DATE")
+@click.option("--db", "db_path", default=None)
+def wipe(date_str, db_path):
+    """Remove ingested data for a snapshot DATE (YYYY-MM-DD)."""
+    date = _dt.date.fromisoformat(date_str)
+    summary = ingest.wipe(db.resolve_db(db_path), date)
+    console.print(
+        f"[bold]{summary['date']}[/bold]: "
+        f"voters removed={summary['voters_removed']:,}, "
+        f"ingests removed={summary['ingests_removed']:,}"
+    )
+    if summary["history_removed"] is not None:
+        console.print(
+            f"[dim]also cleared voting_history "
+            f"({summary['history_removed']:,} rows) and rebuilt voter_party "
+            f"({summary['party_rows']:,} rows)[/dim]"
+        )
+
+
 if __name__ == "__main__":
     main()

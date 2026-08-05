@@ -343,3 +343,58 @@ def ingest(folder: str | Path, db_path, date_override: _dt.date | None = None) -
         return summary
     finally:
         con.close()
+
+
+# ---------------------------------------------------------------------------
+# Wipe
+# ---------------------------------------------------------------------------
+
+def wipe(db_path, snapshot_date: _dt.date) -> dict:
+    """Remove ingested data for *snapshot_date*.
+
+    Deletes the date's ``voters`` and ``ingests`` rows. If ``voting_history``
+    currently holds this same date (it only ever holds the latest cumulative
+    file, not one-per-week like ``voters``), also clears ``voting_history``
+    and rebuilds ``voter_party`` from what's left.
+    """
+    con = db.connect(db_path)
+    db.init_schema(con)
+    try:
+        date_str = snapshot_date.isoformat()
+
+        con.execute("BEGIN")
+        try:
+            voters_removed = con.execute(
+                "SELECT COUNT(*) FROM voters WHERE snapshot_date = ?", [date_str]
+            ).fetchone()[0]
+            con.execute("DELETE FROM voters WHERE snapshot_date = ?", [date_str])
+
+            ingests_removed = con.execute(
+                "SELECT COUNT(*) FROM ingests WHERE snapshot_date = ?", [date_str]
+            ).fetchone()[0]
+            con.execute("DELETE FROM ingests WHERE snapshot_date = ?", [date_str])
+
+            history_removed = None
+            party_rows = None
+            history_count = con.execute(
+                "SELECT COUNT(*) FROM voting_history WHERE snapshot_date = ?", [date_str]
+            ).fetchone()[0]
+            if history_count:
+                history_removed = history_count
+                con.execute("DELETE FROM voting_history WHERE snapshot_date = ?", [date_str])
+                party_rows = rebuild_voter_party(con)
+
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+
+        return {
+            "date": date_str,
+            "voters_removed": voters_removed,
+            "ingests_removed": ingests_removed,
+            "history_removed": history_removed,
+            "party_rows": party_rows,
+        }
+    finally:
+        con.close()
