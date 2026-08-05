@@ -2,6 +2,9 @@
 
 import datetime as dt
 
+import duckdb
+
+from msvoters import db, ingest
 from msvoters.ingest import parse_filename_date
 
 
@@ -50,3 +53,22 @@ def test_rejects_nonmatching_filename():
     import pytest
     with pytest.raises(ValueError):
         parse_filename_date("some_other_file.csv")
+
+
+def test_wipe_noop_when_nothing_ingested():
+    con = duckdb.connect(":memory:")
+    db.init_schema(con)
+    con.close()
+
+    import tempfile, os
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = os.path.join(tmp, "t.duckdb")
+        con = db.connect(db_path)
+        db.init_schema(con)
+        con.close()
+
+        summary = ingest.wipe(db_path, dt.date(2026, 8, 3))
+        assert summary["voters_removed"] == 0
+        assert summary["ingests_removed"] == 0
+        assert summary["history_removed"] is None
+        assert summary["party_rows"] is None
