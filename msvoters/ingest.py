@@ -40,8 +40,13 @@ READ_CSV_OPTIONS = (
     "null_padding=true, all_varchar=true"
 )
 
+# The SOS has changed its export naming once already -- the older
+# "Weekly Distribution_kkirkpatrick_<date>_94.csv" became
+# "Statewide Voter File_mlennep_<date>_1515.csv" in late 2026 -- so match the
+# shape rather than the staffer's name or the trailing code.
 _FILENAME_RE = re.compile(
-    r"^Weekly Distribution_kkirkpatrick_(\d+)_94(VotingHistory)?\.csv$"
+    r"^(?:Weekly Distribution|Statewide Voter File)_[A-Za-z]+_(\d+)_\d+"
+    r"(VotingHistory)?\.csv$"
 )
 
 _HISTORY = "history"
