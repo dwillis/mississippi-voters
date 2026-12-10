@@ -28,6 +28,7 @@
         <p class="note" id="metricnote" style="margin-bottom:0"></p>
       </div>
       <p class="note" id="unassigned" hidden></p>
+      <p class="note" id="gapnote" hidden></p>
       <p class="note">Counts include Inactive voters. Hover or tab through the map to read a
       single unit; the table below carries the same numbers.</p>
     </div>
@@ -55,6 +56,14 @@
     ? String(LEVELS[level].prop(props) || "").toUpperCase().replace(/[^A-Z]/g, "")
     : String(LEVELS[level].prop(props) || ""));
 
+  // Snapshots are not always a week apart. added/removed always compare with
+  // the previous snapshot, whatever the gap, so the span has to be stated.
+  const spanDays = (a, b) => (a && b
+    ? Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000)
+    : null);
+  const spanLabel = (d) => (d == null ? "since the previous snapshot"
+                            : d === 7 ? "this week" : `over ${d} days`);
+
   const pctFmt = (v) => (v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + "%");
   const METRICS = {
     pct4w: { label: "% change, 4 weeks", diverging: true, fmt: pctFmt,
@@ -69,7 +78,8 @@
              value: (u) => u.delta_1wk },
     added1k: { label: "New registrations per 1,000", diverging: false,
                fmt: (v) => (v == null ? "–" : v.toFixed(2)),
-               note: "Voters new to the roll this week per 1,000 already registered.",
+               note: (d) => `Voters new to the roll ${spanLabel(d)} per 1,000 already `
+                            + `registered, measured against the previous snapshot.`,
                value: (u) => (u.total ? 1000 * (u.added || 0) / u.total : null) },
     inactive: { label: "Inactive share", diverging: false,
                 fmt: (v) => (v == null ? "–" : v.toFixed(1) + "%"),
@@ -100,6 +110,8 @@
       paths: topoPaths(topoDecode(topo), +svg.dataset.w, +svg.dataset.h),
       units, by: Object.fromEntries(units.map((u) => [u.geokey, u])),
       unassigned: payload ? payload.unassigned : 0,
+      days: payload ? spanDays(payload.previous, payload.snapshot)
+                    : latest.days_since_previous,
     };
     return cache[level];
   }
@@ -123,7 +135,7 @@
     return `${name}: ${m.fmt(m.value(u))}`;
   }
 
-  function show(level, u, m) {
+  function show(level, u, m, days) {
     if (!u) { readout.innerHTML = '<span class="note">Hover a shape to read its numbers.</span>'; return; }
     const name = level === "county"
       ? `<a href="county.html?c=${encodeURIComponent(u.slug)}">${esc(u.county)}</a>`
@@ -131,12 +143,12 @@
     readout.innerHTML =
       `<strong>${name}</strong> — ${esc(m.label)}: <strong>${esc(m.fmt(m.value(u)))}</strong><br>` +
       `${fmt(u.total)} registered · ${fmt(u.inactive)} inactive · ` +
-      `added ${fmt(u.added)} / removed ${fmt(u.removed)} this week`;
+      `added ${fmt(u.added)} / removed ${fmt(u.removed)} ${esc(spanLabel(days))}`;
   }
 
   async function render() {
     const level = levelSel.value, mk = metricSel.value, m = METRICS[mk];
-    const { paths, units, by, unassigned } = await load(level);
+    const { paths, units, by, unassigned, days } = await load(level);
 
     // A metric with nothing to show is disabled rather than drawn as nulls.
     for (const opt of metricSel.options) {
@@ -150,10 +162,17 @@
 
     const scale = binScale(units.map(m.value), ramp(m.diverging ? "--map-div" : "--map-seq"), m.diverging);
     drawMap(svg, paths, (p) => tigerKey(level, p), (k) => (by[k] ? m.value(by[k]) : null),
-            scale, (k) => label(level, by[k], m), (k) => show(level, k ? by[k] : null, m));
+            scale, (k) => label(level, by[k], m), (k) => show(level, k ? by[k] : null, m, days));
     drawLegend(document.getElementById("legend"), scale, m.fmt);
-    show(level, null, m);
-    document.getElementById("metricnote").textContent = m.note;
+    show(level, null, m, days);
+    document.getElementById("metricnote").textContent =
+      typeof m.note === "function" ? m.note(days) : m.note;
+
+    const gap = document.getElementById("gapnote");
+    gap.hidden = days === 7 || days == null;
+    if (!gap.hidden) gap.textContent =
+      `This snapshot is ${days} days after the previous one, not a week. ` +
+      `Added and removed counts, and new registrations per 1,000, span those ${days} days.`;
     document.getElementById("tabletitle").textContent =
       `All ${units.length} ${units.length === 1 ? LEVELS[level].title : LEVELS[level].plural}`;
 
