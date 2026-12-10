@@ -2,12 +2,24 @@
   --bg: #fafaf7; --surface: #fff; --text: #1d2226; --muted: #626b73; --border: #dcdad2;
   --accent: #1f5fa8; --up: #1b7a43; --down: #b3261e;
   --c1: #1f5fa8; --c2: #c9702a; --c3: #5b8c3a; --c4: #8a5aa8; --c5: #888;
+  /* Choropleth ramps. Sequential: one hue, light -> dark. Diverging: blue <-> red
+     with a neutral midpoint, arms symmetric in lightness so equal magnitudes
+     either side of zero read equally strong. Verified for monotonic lightness
+     against this file's own surfaces; see docs/plans/2026-12-09-maps-design.md. */
+  --map-seq: #cce3fd #9dc8f7 #519ced #2370cd #0f4a96;
+  --map-div: #1757ac #257de0 #84b9f3 #efefef #ff9089 #dd363a #ab021b;
+  --map-edge: #c2c2c2; --map-nodata: #e7e7e7;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #14171a; --surface: #1d2126; --text: #e6e8ea; --muted: #9aa3ab; --border: #323840;
     --accent: #6aa7ec; --up: #5cc98a; --down: #f08a82;
     --c1: #6aa7ec; --c2: #e69a5a; --c3: #8ccb68; --c4: #bb91d6; --c5: #aaa;
+    /* Dark is selected, not flipped: the midpoint recedes and the extremes
+       brighten, so the lightness profile inverts to suit a dark surface. */
+    --map-seq: #0e3d7e #1757ac #2370cd #519ced #9dc8f7;
+    --map-div: #84b9f3 #519ced #2370cd #383838 #cd242e #fd5755 #ff9089;
+    --map-edge: #474747; --map-nodata: #303030;
   }
 }
 * { box-sizing: border-box; }
@@ -49,3 +61,19 @@ input[type=search], select { font: inherit; padding: 6px 10px; border: 1px solid
 ul.notable { margin: 0; padding-left: 20px; }
 footer { max-width: 1100px; margin: 24px auto; padding: 0 16px; color: var(--muted); font-size: .85rem; }
 @media (max-width: 600px) { .tile .big { font-size: 1.5rem; } }
+
+/* --- maps ---------------------------------------------------------------- */
+.map svg { width: 100%; height: auto; display: block; }
+/* A hairline boundary on every shape, so a near-neutral fill still reads as a
+   district rather than a hole in the map. */
+.map path { stroke: var(--map-edge); stroke-width: .5; outline: none; }
+.map path:hover, .map path:focus { stroke: var(--text); stroke-width: 1.5; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+          margin-top: 10px; font-size: .78rem; color: var(--muted);
+          font-variant-numeric: tabular-nums; }
+.legend .sw { display: flex; align-items: center; gap: 4px; }
+.legend i { width: 22px; height: 10px; display: inline-block; border-radius: 2px;
+            border: 1px solid var(--map-edge); }
+.readout { min-height: 3.2em; margin-top: 10px; font-size: .9rem;
+           font-variant-numeric: tabular-nums; }
+.readout strong { font-size: 1.05rem; }

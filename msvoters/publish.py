@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from . import db, reports
+from . import db, geo, reports
 
 
 def slugify(county: str) -> str:
@@ -41,6 +41,36 @@ def _lag(dates: list[str], values: list[int], days: int) -> int | None:
     return values[-1] - values[i]
 
 
+DISTRICT_LEVELS = ("cong", "sen", "rep")
+
+
+def _district_file(con, level: str, snapshot_date: _dt.date,
+                   prev: _dt.date | None, dates: list[str]) -> dict:
+    """One ``districts/<level>.json`` payload.
+
+    ``unassigned`` is published rather than dropped: some voters carry no code
+    for a given district type, and a map that hides them misstates its own
+    denominator.
+    """
+    summary = reports.unit_summary(con, snapshot_date, prev, level)
+    series = reports.unit_series(con, level)
+    n = len(dates)
+    units = []
+    for code, row in sorted(summary.items()):
+        hist = series.get(code, [0] * n)[:n]
+        geoid = geo.code_to_geoid(level, code)
+        units.append({**row, "geoid": geoid, "geokey": geoid,
+                      "history": hist,
+                      "delta_1wk": _lag(dates, hist, 7),
+                      "delta_4wk": _lag(dates, hist, 28)})
+    return {"level": level,
+            "snapshot": snapshot_date.isoformat(),
+            "previous": prev.isoformat() if prev else None,
+            "unassigned": reports.unit_unassigned(con, snapshot_date, level),
+            "history_dates": dates,
+            "units": units}
+
+
 def build(con, snapshot_date: _dt.date | None = None) -> dict:
     """Return {relative path: payload} for every file to write."""
     snapshot_date = snapshot_date or reports.resolve_snapshot(con, None)
@@ -59,6 +89,9 @@ def build(con, snapshot_date: _dt.date | None = None) -> dict:
     for county, row in summary.items():
         series = hist["counties"].get(county, [])
         row["slug"] = slugify(county)
+        # The key the boundary file joins on, resolved here so the browser
+        # never needs its own copy of the county aliases.
+        row["geokey"] = geo.norm_county(county)
         dates = [x["date"] for x in hist["snapshots"]]
         row["delta_1wk"] = _lag(dates, series, 7)
         row["delta_4wk"] = _lag(dates, series, 28)
@@ -97,17 +130,47 @@ def build(con, snapshot_date: _dt.date | None = None) -> dict:
             "regn_trend_12mo": trend.get(county, []),
         }
         files[f"counties/{row['slug']}.json"] = detail
+
+    dates = [s["date"] for s in hist["snapshots"]]
+    for level in DISTRICT_LEVELS:
+        files[f"districts/{level}.json"] = _district_file(
+            con, level, snapshot_date, prev, dates)
     return files
 
 
-def publish(db_path, out_dir: str | Path, snapshot_date: _dt.date | None = None) -> dict:
+def _check_boundaries(files: dict, geo_dir: Path) -> None:
+    """Fail if a boundary file is present but disagrees with the data.
+
+    Absent boundary files are fine — they are built out of band by
+    ``scripts/build_geo.sh`` and the site degrades to tables without them.
+    """
+    checks = [("county", "counties.topo.json",
+               [c["county"] for c in files["latest.json"]["counties"]])]
+    checks += [(level, f"{level}.topo.json",
+                [u["code"] for u in files[f"districts/{level}.json"]["units"]])
+               for level in DISTRICT_LEVELS]
+    for level, name, codes in checks:
+        path = geo_dir / name
+        if path.exists():
+            geo.validate_crosswalk(level, codes, geo.topology_keys(path, level))
+
+
+def publish(db_path, out_dir: str | Path, snapshot_date: _dt.date | None = None,
+            geo_dir: str | Path | None = None) -> dict:
     out = Path(out_dir)
     con = db.connect(db_path)
     try:
         files = build(con, snapshot_date)
     finally:
         con.close()
+    # Before anything is written, so a vintage mismatch leaves the published
+    # site untouched rather than half-updated. No geo_dir means no boundary
+    # files to check against -- the caller decides where they live, so this
+    # never depends on the working directory.
+    if geo_dir is not None:
+        _check_boundaries(files, Path(geo_dir))
     (out / "counties").mkdir(parents=True, exist_ok=True)
+    (out / "districts").mkdir(parents=True, exist_ok=True)
     # Drop county files for counties that no longer exist (renames, etc.).
     keep = {out / p for p in files}
     for stale in (out / "counties").glob("*.json"):

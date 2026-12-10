@@ -505,6 +505,30 @@ def party_report(con, snapshot_date: _dt.date, since_years: int | None) -> list[
 
 _PARTY_EXPR = "COALESCE(p.latest_primary_party, 'No primary history')"
 
+# Columns that may be used as a GROUP BY geography. The column name is
+# interpolated into SQL, so it must never come straight from user input.
+UNIT_COLUMNS = db.DISTRICT_COLUMNS | {"res_county"}
+
+
+def _unit_col(col: str) -> str:
+    if col not in UNIT_COLUMNS:
+        raise ValueError(f"not a groupable geography column: {col!r}")
+    return col
+
+
+def unit_series(con, col: str) -> dict[str, list[int]]:
+    """Registered total per unit per snapshot, oldest first, zero-filled."""
+    c = _unit_col(col)
+    dates = snapshot_dates(con)
+    idx = {d: i for i, d in enumerate(dates)}
+    out: dict[str, list[int]] = {}
+    for d, code, n in con.execute(
+        f"SELECT snapshot_date, {c}, COUNT(*) FROM voters "
+        f"WHERE {c} IS NOT NULL AND {c} <> '' GROUP BY ALL"
+    ).fetchall():
+        out.setdefault(code, [0] * len(dates))[idx[d]] = n
+    return out
+
 
 def history(con) -> dict:
     """Per-snapshot headline numbers and per-county totals, oldest first."""
@@ -540,12 +564,7 @@ def history(con) -> dict:
                else "no_history" if party == "No primary history" else "other")
         s[key] += n
 
-    counties: dict[str, list[int]] = {}
-    for d, county, n in con.execute(
-        "SELECT snapshot_date, res_county, COUNT(*) FROM voters "
-        "WHERE res_county IS NOT NULL GROUP BY ALL"
-    ).fetchall():
-        counties.setdefault(county, [0] * len(dates))[idx[d]] = n
+    counties = unit_series(con, "res_county")
 
     for prev, cur in zip(dates, dates[1:]):
         added = con.execute(
@@ -565,12 +584,19 @@ def history(con) -> dict:
     return {"snapshots": snaps, "counties": counties}
 
 
-def county_summary(con, snapshot_date: _dt.date, prev: _dt.date | None) -> dict[str, dict]:
-    """Per-county totals, status split, derived party, and added/removed vs *prev*."""
+def unit_summary(con, snapshot_date: _dt.date, prev: _dt.date | None,
+                 col: str) -> dict[str, dict]:
+    """Per-unit totals, status split, derived party, and added/removed vs *prev*.
+
+    *col* is any column in ``UNIT_COLUMNS`` — ``res_county`` for counties,
+    ``cong`` / ``sen`` / ``rep`` for districts. Rows with a NULL or empty
+    value in *col* are excluded; use ``unit_unassigned`` to count them.
+    """
+    c = _unit_col(col)
     out: dict[str, dict] = {}
-    for county, total, active, inactive, dem, rep, oth, none in con.execute(
-        """
-        SELECT v.res_county, COUNT(*),
+    for code, total, active, inactive, dem, rep, oth, none in con.execute(
+        f"""
+        SELECT v.{c}, COUNT(*),
                COUNT(*) FILTER (WHERE v.status = 'Active'),
                COUNT(*) FILTER (WHERE v.status = 'Inactive'),
                COUNT(*) FILTER (WHERE p.latest_primary_party = 'Democrat'),
@@ -579,27 +605,45 @@ def county_summary(con, snapshot_date: _dt.date, prev: _dt.date | None) -> dict[
                                 AND p.latest_primary_party NOT IN ('Democrat','Republican')),
                COUNT(*) FILTER (WHERE p.latest_primary_party IS NULL)
         FROM voters v LEFT JOIN voter_party p ON p.voter_id = v.voter_id
-        WHERE v.snapshot_date = ? AND v.res_county IS NOT NULL
-        GROUP BY v.res_county
+        WHERE v.snapshot_date = ? AND v.{c} IS NOT NULL AND v.{c} <> ''
+        GROUP BY v.{c}
         """,
         [snapshot_date],
     ).fetchall():
-        out[county] = {"county": county, "total": total, "active": active,
-                       "inactive": inactive, "dem": dem, "rep": rep, "other": oth,
-                       "no_history": none, "added": None, "removed": None, "net": None}
+        out[code] = {"code": code, "total": total, "active": active,
+                     "inactive": inactive, "dem": dem, "rep": rep, "other": oth,
+                     "no_history": none, "added": None, "removed": None,
+                     "net": None}
     if prev is not None:
         added = dict(con.execute(
-            "SELECT c.res_county, COUNT(*) FROM voters c WHERE c.snapshot_date=? "
-            "AND NOT EXISTS (SELECT 1 FROM voters p WHERE p.snapshot_date=? "
-            "AND p.voter_id=c.voter_id) GROUP BY 1", [snapshot_date, prev]).fetchall())
+            f"SELECT c.{c}, COUNT(*) FROM voters c WHERE c.snapshot_date=? "
+            f"AND NOT EXISTS (SELECT 1 FROM voters p WHERE p.snapshot_date=? "
+            f"AND p.voter_id=c.voter_id) GROUP BY 1", [snapshot_date, prev]).fetchall())
         removed = dict(con.execute(
-            "SELECT p.res_county, COUNT(*) FROM voters p WHERE p.snapshot_date=? "
-            "AND NOT EXISTS (SELECT 1 FROM voters c WHERE c.snapshot_date=? "
-            "AND c.voter_id=p.voter_id) GROUP BY 1", [prev, snapshot_date]).fetchall())
-        for county, row in out.items():
-            row["added"] = added.get(county, 0)
-            row["removed"] = removed.get(county, 0)
+            f"SELECT p.{c}, COUNT(*) FROM voters p WHERE p.snapshot_date=? "
+            f"AND NOT EXISTS (SELECT 1 FROM voters c WHERE c.snapshot_date=? "
+            f"AND c.voter_id=p.voter_id) GROUP BY 1", [prev, snapshot_date]).fetchall())
+        for code, row in out.items():
+            row["added"] = added.get(code, 0)
+            row["removed"] = removed.get(code, 0)
             row["net"] = row["added"] - row["removed"]
+    return out
+
+
+def unit_unassigned(con, snapshot_date: _dt.date, col: str) -> int:
+    """Voters with no value in *col* — the denominator a map would otherwise hide."""
+    c = _unit_col(col)
+    return con.execute(
+        f"SELECT COUNT(*) FROM voters WHERE snapshot_date = ? "
+        f"AND ({c} IS NULL OR {c} = '')", [snapshot_date]
+    ).fetchone()[0]
+
+
+def county_summary(con, snapshot_date: _dt.date, prev: _dt.date | None) -> dict[str, dict]:
+    """Per-county ``unit_summary``, keyed and labelled by county name."""
+    out = unit_summary(con, snapshot_date, prev, "res_county")
+    for row in out.values():
+        row["county"] = row.pop("code")
     return out
 
 

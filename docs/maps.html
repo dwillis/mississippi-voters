@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en"><head>
+<title>Mississippi Voter Rolls: Maps</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="site.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script><script src="site.js"></script><script src="map.js"></script>
+</head><body>
+<main>
+  <h1>Maps</h1>
+  <p class="sub" id="asof"></p>
+  <div class="controls">
+    <label>Geography:
+      <select id="level">
+        <option value="county">Counties (82)</option>
+        <option value="cong">Congressional districts (4)</option>
+        <option value="sen">State Senate districts (52)</option>
+        <option value="rep">State House districts (122)</option>
+      </select>
+    </label>
+    <label>Showing: <select id="metric"></select></label>
+  </div>
+  <div class="grid2">
+    <div class="card map" style="max-width:520px">
+      <svg id="svg" data-w="460" data-h="746" role="group" aria-label="Map of Mississippi"></svg>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div>
+      <div class="card">
+        <div class="readout" id="readout"></div>
+        <p class="note" id="metricnote" style="margin-bottom:0"></p>
+      </div>
+      <p class="note" id="unassigned" hidden></p>
+      <p class="note" id="gapnote" hidden></p>
+      <p class="note">Counts include Inactive voters. Hover or tab through the map to read a
+      single unit; the table below carries the same numbers.</p>
+    </div>
+  </div>
+  <h2 id="tabletitle">All units</h2>
+  <div class="tablewrap"><table id="t"><thead><tr></tr></thead><tbody></tbody></table></div>
+  <p class="note">Δ columns compare total registered with the snapshot closest to 1 and 4 weeks
+  earlier, and are blank until that much history exists. Party is <em>derived</em> from the most
+  recent primary a voter took part in.</p>
+</main>
+<script>
+(async () => {
+  const LEVELS = {
+    county: { geo: "geo/counties.topo.json", title: "county", plural: "counties", prop: (p) => p.NAME },
+    cong:   { geo: "geo/cong.topo.json", data: "data/districts/cong.json",
+              title: "congressional district", plural: "congressional districts", prop: (p) => p.GEOID },
+    sen:    { geo: "geo/sen.topo.json", data: "data/districts/sen.json",
+              title: "state Senate district", plural: "state Senate districts", prop: (p) => p.GEOID },
+    rep:    { geo: "geo/rep.topo.json", data: "data/districts/rep.json",
+              title: "state House district", plural: "state House districts", prop: (p) => p.GEOID },
+  };
+  // TIGER's own spelling only needs letters-only uppercasing; publish already
+  // resolved the voter file's county aliases into each unit's geokey.
+  const tigerKey = (level, props) => (level === "county"
+    ? String(LEVELS[level].prop(props) || "").toUpperCase().replace(/[^A-Z]/g, "")
+    : String(LEVELS[level].prop(props) || ""));
+
+  // Snapshots are not always a week apart. added/removed always compare with
+  // the previous snapshot, whatever the gap, so the span has to be stated.
+  const spanDays = (a, b) => (a && b
+    ? Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000)
+    : null);
+  const spanLabel = (d) => (d == null ? "since the previous snapshot"
+                            : d === 7 ? "this week" : `over ${d} days`);
+
+  const pctFmt = (v) => (v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + "%");
+  const METRICS = {
+    pct4w: { label: "% change, 4 weeks", diverging: true, fmt: pctFmt,
+             note: "Change in total registered over about four weeks, as a share of the earlier figure. A raw count would only show where people live.",
+             value: (u) => (u.delta_4wk == null || !(u.total - u.delta_4wk) ? null
+                            : 100 * u.delta_4wk / (u.total - u.delta_4wk)) },
+    net4w: { label: "Net change, 4 weeks", diverging: true, fmt: fmtSigned,
+             note: "Registered voters gained or lost over about four weeks.",
+             value: (u) => u.delta_4wk },
+    net1w: { label: "Net change, 1 week", diverging: true, fmt: fmtSigned,
+             note: "Registered voters gained or lost since the previous weekly drop.",
+             value: (u) => u.delta_1wk },
+    added1k: { label: "New registrations per 1,000", diverging: false,
+               fmt: (v) => (v == null ? "–" : v.toFixed(2)),
+               note: (d) => `Voters new to the roll ${spanLabel(d)} per 1,000 already `
+                            + `registered, measured against the previous snapshot.`,
+               value: (u) => (u.total ? 1000 * (u.added || 0) / u.total : null) },
+    inactive: { label: "Inactive share", diverging: false,
+                fmt: (v) => (v == null ? "–" : v.toFixed(1) + "%"),
+                note: "Share of registrants flagged Inactive.",
+                value: (u) => (u.total ? 100 * u.inactive / u.total : null) },
+    margin: { label: "Derived-party margin", diverging: true,
+              fmt: (v) => (v == null ? "–" : v === 0 ? "even"
+                           : (v > 0 ? "R+" : "D+") + Math.abs(v).toFixed(1)),
+              note: "Republican minus Democratic share of all registrants, by the last primary each voter took part in. Mississippi has no party registration, and most registrants have no primary history at all, so read this as primary participation and nothing more.",
+              value: (u) => (u.total ? 100 * (u.rep - u.dem) / u.total : null) },
+    total: { label: "Total registered", diverging: false, fmt: fmt,
+             note: "Registered voters, Active and Inactive. Largely a map of where people live.",
+             value: (u) => u.total },
+  };
+
+  const cache = {};
+  async function load(level) {
+    if (cache[level]) return cache[level];
+    const L = LEVELS[level];
+    const [topo, payload] = await Promise.all([
+      getJSON(L.geo),
+      level === "county" ? Promise.resolve(null) : getJSON(L.data),
+    ]);
+    const units = level === "county"
+      ? latest.counties.map((c) => ({ ...c, code: c.county }))
+      : payload.units;
+    cache[level] = {
+      paths: topoPaths(topoDecode(topo), +svg.dataset.w, +svg.dataset.h),
+      units, by: Object.fromEntries(units.map((u) => [u.geokey, u])),
+      unassigned: payload ? payload.unassigned : 0,
+      days: payload ? spanDays(payload.previous, payload.snapshot)
+                    : latest.days_since_previous,
+    };
+    return cache[level];
+  }
+
+  const svg = document.getElementById("svg");
+  const levelSel = document.getElementById("level");
+  const metricSel = document.getElementById("metric");
+  const readout = document.getElementById("readout");
+  let latest;
+
+  const params = new URLSearchParams(location.search);
+  if (LEVELS[params.get("level")]) levelSel.value = params.get("level");
+  metricSel.innerHTML = Object.entries(METRICS)
+    .map(([k, m]) => `<option value="${k}">${esc(m.label)}</option>`).join("");
+  if (METRICS[params.get("metric")]) metricSel.value = params.get("metric");
+  else metricSel.value = "pct4w";
+
+  function label(level, u, m) {
+    if (!u) return "no data";
+    const name = level === "county" ? u.county : u.code;
+    return `${name}: ${m.fmt(m.value(u))}`;
+  }
+
+  function show(level, u, m, days) {
+    if (!u) { readout.innerHTML = '<span class="note">Hover a shape to read its numbers.</span>'; return; }
+    const name = level === "county"
+      ? `<a href="county.html?c=${encodeURIComponent(u.slug)}">${esc(u.county)}</a>`
+      : esc(u.code);
+    readout.innerHTML =
+      `<strong>${name}</strong> — ${esc(m.label)}: <strong>${esc(m.fmt(m.value(u)))}</strong><br>` +
+      `${fmt(u.total)} registered · ${fmt(u.inactive)} inactive · ` +
+      `added ${fmt(u.added)} / removed ${fmt(u.removed)} ${esc(spanLabel(days))}`;
+  }
+
+  async function render() {
+    const level = levelSel.value, mk = metricSel.value, m = METRICS[mk];
+    const { paths, units, by, unassigned, days } = await load(level);
+
+    // A metric with nothing to show is disabled rather than drawn as nulls.
+    for (const opt of metricSel.options) {
+      const mm = METRICS[opt.value];
+      opt.disabled = !units.some((u) => mm.value(u) != null);
+    }
+    if (metricSel.selectedOptions[0].disabled) {
+      metricSel.value = "total";
+      return render();
+    }
+
+    const scale = binScale(units.map(m.value), ramp(m.diverging ? "--map-div" : "--map-seq"), m.diverging);
+    drawMap(svg, paths, (p) => tigerKey(level, p), (k) => (by[k] ? m.value(by[k]) : null),
+            scale, (k) => label(level, by[k], m), (k) => show(level, k ? by[k] : null, m, days));
+    drawLegend(document.getElementById("legend"), scale, m.fmt);
+    show(level, null, m, days);
+    document.getElementById("metricnote").textContent =
+      typeof m.note === "function" ? m.note(days) : m.note;
+
+    const gap = document.getElementById("gapnote");
+    gap.hidden = days === 7 || days == null;
+    if (!gap.hidden) gap.textContent =
+      `This snapshot is ${days} days after the previous one, not a week. ` +
+      `Added and removed counts, and new registrations per 1,000, span those ${days} days.`;
+    document.getElementById("tabletitle").textContent =
+      `All ${units.length} ${units.length === 1 ? LEVELS[level].title : LEVELS[level].plural}`;
+
+    const un = document.getElementById("unassigned");
+    un.hidden = !unassigned;
+    if (unassigned) un.textContent =
+      `${fmt(unassigned)} registrants carry no ${LEVELS[level].title} code and are not on the map.`;
+
+    const nameCol = level === "county"
+      ? { key: "name", label: "County",
+          cell: (u) => `<a href="county.html?c=${encodeURIComponent(u.slug)}">${esc(u.county)}</a>`,
+          value: (u) => u.county }
+      : { key: "name", label: "District", cell: (u) => esc(u.code), value: (u) => u.code };
+    const cols = [nameCol,
+      { key: "metric", label: m.label, value: m.value, cell: (u) => esc(m.fmt(m.value(u))) },
+      { key: "total", label: "Registered", value: (u) => u.total, cell: (u) => fmt(u.total) },
+      { key: "inactive", label: "Inactive", value: (u) => u.inactive, cell: (u) => fmt(u.inactive) },
+      { key: "added", label: "Added", value: (u) => u.added, cell: (u) => fmt(u.added) },
+      { key: "removed", label: "Removed", value: (u) => u.removed, cell: (u) => fmt(u.removed) },
+      { key: "d1", label: "Δ 1wk", value: (u) => u.delta_1wk, cell: (u) => `<span class="${signClass(u.delta_1wk)}">${fmtSigned(u.delta_1wk)}</span>` },
+      { key: "d4", label: "Δ 4wk", value: (u) => u.delta_4wk, cell: (u) => `<span class="${signClass(u.delta_4wk)}">${fmtSigned(u.delta_4wk)}</span>` },
+    ];
+    const table = document.getElementById("t");
+    table.querySelector("thead tr").innerHTML = "";
+    makeSortable(table, cols, () => units, (rows) => {
+      table.querySelector("tbody").innerHTML = rows.map((u) =>
+        "<tr>" + cols.map((c) => `<td>${c.cell(u)}</td>`).join("") + "</tr>").join("");
+    }, { key: "metric", dir: -1 });
+
+    const q = new URLSearchParams({ level, metric: metricSel.value });
+    history.replaceState(null, "", "?" + q);
+  }
+
+  try {
+    latest = await getJSON("data/latest.json");
+    renderChrome("maps.html", latest);
+    document.getElementById("asof").textContent =
+      `Snapshot of ${fmtDate(latest.snapshot)}` +
+      (latest.previous ? ` · compared with ${fmtDate(latest.previous)}` : "");
+    levelSel.addEventListener("change", render);
+    metricSel.addEventListener("change", render);
+    await render();
+  } catch (e) { renderChrome("maps.html"); showError(e); }
+})();
+</script>
+</body></html>

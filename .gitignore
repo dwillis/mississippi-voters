@@ -8,3 +8,4 @@ __pycache__/
 .worktrees/
 !docs/
 !docs/**
+*.zip

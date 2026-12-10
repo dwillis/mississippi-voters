@@ -191,18 +191,49 @@ note: These measure different things: roll additions vs. stated registration dat
 
 `docs/` is a static site (plain HTML/CSS/JS + Chart.js from a CDN) showing the
 latest totals, week-over-week change, a sortable 82-county table, trend charts,
-and a page per county. It reads small JSON files from `docs/data/`, which
-`msvoters publish` regenerates from the DuckDB file:
+choropleth maps, and a page per county. It reads small JSON files from
+`docs/data/`, which `msvoters publish` regenerates from the DuckDB file:
 
 ```bash
 uv run msvoters ingest && uv run msvoters publish
 git add docs && git commit -m "data: <snapshot date>" && git push
 ```
 
-`publish [--out docs/data] [--snapshot DATE]` writes `latest.json`, `history.json`
-(every snapshot, rebuilt each run) and `counties/<slug>.json`. Preview locally with
+`publish [--out docs/data] [--snapshot DATE] [--geo docs/geo]` writes
+`latest.json`, `history.json` (every snapshot, rebuilt each run),
+`counties/<slug>.json` and `districts/{cong,sen,rep}.json`. Preview locally with
 `python3 -m http.server -d docs`. To enable hosting: repo Settings → Pages →
 Deploy from branch → `main` / `/docs`.
+
+### Maps
+
+`maps.html` draws a choropleth over four geographies — 82 counties, 4
+congressional, 52 state Senate and 122 state House districts — with a metric
+switcher (% and net change over 1 and 4 weeks, new registrations per 1,000,
+inactive share, derived-party margin, total registered). The view lives in the
+URL, e.g. `maps.html?level=sen&metric=margin`. The default metric is % change
+over four weeks: a raw-total map of Mississippi is mostly a map of where people
+live. A metric that can't be computed yet — `delta_4wk` needs about a month of
+snapshots — is disabled rather than drawn as blanks.
+
+Boundaries are `docs/geo/*.topo.json`, built by `scripts/build_geo.sh` from
+Census TIGER shapefiles. Run it only when district lines change; it needs Node
+(for `npx mapshaper`) and is not part of `publish`:
+
+```bash
+scripts/build_geo.sh [TIGER_YEAR] [CONGRESS]   # defaults: 2024 119
+```
+
+Coordinates are projected and simplified at build time, so the browser draws the
+map with no projection or mapping library.
+
+`publish` validates every boundary file in `--geo` against the district codes
+actually present in the data, and **writes nothing at all** if they disagree —
+it raises naming every unmatched unit on both sides. The usual cause is a TIGER
+vintage that doesn't match the lines the SOS file reflects; the fix is a
+different year, not a workaround. Counties join on a letters-only uppercase
+name, with an alias table for the few the two sources name differently (the
+voter file's `Jeff Davis` is TIGER's `Jefferson Davis`).
 
 ## Tests
 
@@ -222,3 +253,10 @@ uv run pytest
   12-month trend and `--registered-before` filters are not affected by them.
 - `voters` keeps one full snapshot per week (enables over-time comparison and
   purge detection); `voting_history` keeps only the latest cumulative file.
+- Some voters carry no code for a given district type. They are excluded from
+  that level's units and reported separately as `unassigned`, so a map's
+  denominator is never quietly short. District totals, like county totals,
+  include Inactive voters.
+- A truncated weekly drop looks like a mass purge: every voter missing from the
+  short file counts as removed. If `compare` reports removals in the hundreds of
+  thousands, check the CSV's size before believing it, and `wipe` that date.

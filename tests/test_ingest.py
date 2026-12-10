@@ -47,6 +47,35 @@ def test_two_digit_month_unambiguous():
     assert jan13 == dt.date(2026, 1, 13)
 
 
+def test_parses_the_statewide_voter_file_naming():
+    # The SOS changed its export naming: the staffer and the trailing code both
+    # differ from the older "Weekly Distribution_kkirkpatrick_..._94" files.
+    assert parse_filename_date(
+        "Statewide Voter File_mlennep_12152026_1515.csv"
+    ) == dt.date(2026, 12, 15)
+    assert parse_filename_date(
+        "Statewide Voter File_mlennep_12152026_1515VotingHistory.csv"
+    ) == dt.date(2026, 12, 15)
+
+
+def test_statewide_naming_is_disambiguated_by_reference():
+    # 1212026 reads as 1/21/2026 or 12/1/2026; the drop was downloaded in late
+    # November, so the December reading is the right one.
+    assert parse_filename_date(
+        "Statewide Voter File_mlennep_1212026_1515.csv",
+        reference=dt.date(2026, 11, 25),
+    ) == dt.date(2026, 12, 1)
+
+
+def test_old_naming_still_parses():
+    # 10192026 is ambiguous (1/19 or 10/19); discovery always passes the file's
+    # timestamp as the reference, as it does for every other drop.
+    assert parse_filename_date(
+        "Weekly Distribution_kkirkpatrick_10192026_94.csv",
+        reference=dt.date(2026, 10, 13),
+    ) == dt.date(2026, 10, 19)
+
+
 def test_rejects_nonmatching_filename():
     import pytest
     with pytest.raises(ValueError):
