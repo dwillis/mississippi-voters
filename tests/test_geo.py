@@ -39,3 +39,45 @@ def test_county_names_normalize_across_spellings():
     assert geo.norm_county("Jeff Davis") == "JEFFDAVIS"
     assert geo.norm_county("st. mary's") == "STMARYS"
     assert geo.norm_county(None) == ""
+
+
+def _topo(tmp_path, name, props):
+    """A minimal TopoJSON file carrying only the given properties."""
+    p = tmp_path / name
+    p.write_text(json.dumps({
+        "type": "Topology", "arcs": [],
+        "objects": {"units": {"type": "GeometryCollection",
+                              "geometries": [{"type": "Polygon", "arcs": [],
+                                              "properties": q} for q in props]}},
+    }))
+    return p
+
+
+def test_topology_keys_reads_geoids(tmp_path):
+    p = _topo(tmp_path, "sen.topo.json", [{"GEOID": "28018"}, {"GEOID": "28007"}])
+    assert geo.topology_keys(p, "sen") == {"28018", "28007"}
+
+
+def test_topology_keys_normalizes_county_names(tmp_path):
+    p = _topo(tmp_path, "counties.topo.json", [{"NAME": "DeSoto"}, {"NAME": "Hinds"}])
+    assert geo.topology_keys(p, "county") == {"DESOTO", "HINDS"}
+
+
+def test_validate_crosswalk_maps_codes_to_geoids():
+    assert geo.validate_crosswalk("sen", ["SS18", "SS7"], {"28018", "28007"}) == {
+        "SS18": "28018", "SS7": "28007"}
+
+
+def test_validate_crosswalk_matches_counties_by_name():
+    assert geo.validate_crosswalk("county", ["De Soto"], {"DESOTO"}) == {
+        "De Soto": "DESOTO"}
+
+
+def test_validate_crosswalk_reports_every_mismatch():
+    with pytest.raises(geo.GeoMismatch) as e:
+        geo.validate_crosswalk("sen", ["SS18", "SS99", "bogus"], {"28018", "28123"})
+    msg = str(e.value)
+    assert "28099" in msg      # in the data, no boundary
+    assert "28123" in msg      # boundary, no data
+    assert "bogus" in msg      # not a Senate code at all
+    assert "vintage" in msg    # points at the likely cause
