@@ -38,3 +38,12 @@ def code_to_geoid(level: str, code: str | None) -> str | None:
     pattern, width = _PATTERNS[level]
     m = pattern.match((code or "").strip().upper())
     return STATE_FIPS + m.group(1).zfill(width) if m else None
+
+
+def norm_county(name: str | None) -> str:
+    """Uppercase, letters only — so 'De Soto' and 'DeSoto' are the same key.
+
+    TIGER and the voter file disagree on county spelling and punctuation, and
+    the join has to survive that.
+    """
+    return re.sub(r"[^A-Z]", "", (name or "").upper())

@@ -32,3 +32,10 @@ def test_unmappable_code_returns_none():
 def test_unknown_level_raises():
     with pytest.raises(ValueError, match="unknown level"):
         geo.code_to_geoid("schd", "JPS")
+
+
+def test_county_names_normalize_across_spellings():
+    assert geo.norm_county("De Soto") == geo.norm_county("DeSoto")
+    assert geo.norm_county("Jeff Davis") == "JEFFDAVIS"
+    assert geo.norm_county("st. mary's") == "STMARYS"
+    assert geo.norm_county(None) == ""
