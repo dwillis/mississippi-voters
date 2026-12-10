@@ -214,3 +214,27 @@ def test_publish_accepts_matching_boundaries(tmp_path):
 def test_publish_skips_validation_when_no_boundaries(tmp_path):
     out = _build_districts(tmp_path)
     assert (out / "districts" / "sen.json").exists()
+
+
+def test_units_carry_the_boundary_join_key(tmp_path):
+    out = _build_districts(tmp_path)
+    latest = json.loads((out / "latest.json").read_text())
+    # Only Hinds has voters in the latest snapshot of this fixture.
+    keys = {c["county"]: c["geokey"] for c in latest["counties"]}
+    assert keys == {"Hinds": "HINDS"}
+    sen = json.loads((out / "districts" / "sen.json").read_text())
+    assert {u["code"]: u["geokey"] for u in sen["units"]} == {
+        "SS18": "28018", "SS7": "28007"}
+
+
+def test_county_geokey_resolves_aliases(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    _drop(data, "7272026", [(1, "Jeff Davis", "Active")])
+    dbp = tmp_path / "t.duckdb"
+    ingest(data, dbp)
+    out = tmp_path / "site"
+    publish(dbp, out)
+    latest = json.loads((out / "latest.json").read_text())
+    # TIGER calls it Jefferson Davis; the browser joins on what we publish.
+    assert latest["counties"][0]["geokey"] == "JEFFERSONDAVIS"

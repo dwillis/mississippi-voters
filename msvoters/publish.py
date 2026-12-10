@@ -58,7 +58,8 @@ def _district_file(con, level: str, snapshot_date: _dt.date,
     units = []
     for code, row in sorted(summary.items()):
         hist = series.get(code, [0] * n)[:n]
-        units.append({**row, "geoid": geo.code_to_geoid(level, code),
+        geoid = geo.code_to_geoid(level, code)
+        units.append({**row, "geoid": geoid, "geokey": geoid,
                       "history": hist,
                       "delta_1wk": _lag(dates, hist, 7),
                       "delta_4wk": _lag(dates, hist, 28)})
@@ -88,6 +89,9 @@ def build(con, snapshot_date: _dt.date | None = None) -> dict:
     for county, row in summary.items():
         series = hist["counties"].get(county, [])
         row["slug"] = slugify(county)
+        # The key the boundary file joins on, resolved here so the browser
+        # never needs its own copy of the county aliases.
+        row["geokey"] = geo.norm_county(county)
         dates = [x["date"] for x in hist["snapshots"]]
         row["delta_1wk"] = _lag(dates, series, 7)
         row["delta_4wk"] = _lag(dates, series, 28)
