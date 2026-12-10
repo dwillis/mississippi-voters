@@ -125,10 +125,14 @@ def ingest_impl(folder, date_str, db_path):
 @click.option("--out", "out_dir", default="docs/data", show_default=True,
               help="Output directory for the site's JSON files.")
 @click.option("--snapshot", "snapshot", default=None, help="Snapshot date (default: latest).")
+@click.option("--geo", "geo_dir", default="docs/geo", show_default=True,
+              help="Boundary files to validate the geography against; "
+                   "skipped if the directory has none.")
 @click.option("--db", "db_path", default=None)
-def publish_cmd(out_dir, snapshot, db_path):
-    """Write the static-site JSON (latest, history, per-county) to --out."""
-    res = publish_mod.publish(db.resolve_db(db_path), out_dir, _parse_date(snapshot))
+def publish_cmd(out_dir, snapshot, geo_dir, db_path):
+    """Write the static-site JSON (latest, history, per-county, per-district) to --out."""
+    res = publish_mod.publish(db.resolve_db(db_path), out_dir, _parse_date(snapshot),
+                              geo_dir=geo_dir)
     console.print(
         f"published snapshot {res['snapshot']}: {res['files']} files, "
         f"{res['bytes'] / 1024:.0f} KiB -> {out_dir}"

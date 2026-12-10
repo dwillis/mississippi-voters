@@ -152,7 +152,7 @@ def _check_boundaries(files: dict, geo_dir: Path) -> None:
 
 
 def publish(db_path, out_dir: str | Path, snapshot_date: _dt.date | None = None,
-            geo_dir: str | Path = "docs/geo") -> dict:
+            geo_dir: str | Path | None = None) -> dict:
     out = Path(out_dir)
     con = db.connect(db_path)
     try:
@@ -160,8 +160,11 @@ def publish(db_path, out_dir: str | Path, snapshot_date: _dt.date | None = None,
     finally:
         con.close()
     # Before anything is written, so a vintage mismatch leaves the published
-    # site untouched rather than half-updated.
-    _check_boundaries(files, Path(geo_dir))
+    # site untouched rather than half-updated. No geo_dir means no boundary
+    # files to check against -- the caller decides where they live, so this
+    # never depends on the working directory.
+    if geo_dir is not None:
+        _check_boundaries(files, Path(geo_dir))
     (out / "counties").mkdir(parents=True, exist_ok=True)
     (out / "districts").mkdir(parents=True, exist_ok=True)
     # Drop county files for counties that no longer exist (renames, etc.).
