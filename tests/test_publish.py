@@ -12,7 +12,9 @@ COLS = [n for _s, n, _k in db.VOTER_COLUMNS]
 def _voters(rows):
     header = ",".join(src for src, _n, _k in db.VOTER_COLUMNS) + ",IPD,\n"
     out = [header]
-    for vid, county, status in rows:
+    for row in rows:
+        vid, county, status = row[:3]
+        extra = row[3] if len(row) > 3 else {}
         r = [""] * len(COLS)
         r[COLS.index("voter_id")] = str(vid)
         r[COLS.index("res_county")] = county
@@ -20,6 +22,8 @@ def _voters(rows):
         r[COLS.index("cong")] = "USH01"
         r[COLS.index("res_city")] = "TUPELO"
         r[COLS.index("res_zip_code")] = "38801"
+        for col, val in extra.items():
+            r[COLS.index(col)] = val
         out.append(",".join(r) + "\n")
     return "".join(out)
 
@@ -85,3 +89,74 @@ def test_stale_county_files_removed(tmp_path):
     (out / "counties" / "gone.json").write_text("{}")
     publish(tmp_path / "t.duckdb", out)
     assert not (out / "counties" / "gone.json").exists()
+
+
+def _build_districts(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    _drop(data, "7272026", [
+        (1, "Hinds", "Active", {"sen": "SS18", "rep": "SH78"}),
+        (2, "Hinds", "Active", {"sen": "SS7", "rep": "SH78"}),
+        (3, "De Soto", "Active", {"sen": "", "rep": "SH104"}),
+    ])
+    _drop(data, "832026", [
+        (1, "Hinds", "Active", {"sen": "SS18", "rep": "SH78"}),
+        (2, "Hinds", "Active", {"sen": "SS7", "rep": "SH78"}),
+        (4, "Hinds", "Active", {"sen": "SS18", "rep": "SH78"}),
+    ])
+    dbp = tmp_path / "t.duckdb"
+    ingest(data, dbp)
+    out = tmp_path / "site"
+    publish(dbp, out)
+    return out
+
+
+def test_district_files_written(tmp_path):
+    out = _build_districts(tmp_path)
+    assert {p.name for p in (out / "districts").glob("*.json")} == {
+        "cong.json", "sen.json", "rep.json"}
+
+
+def test_sen_level_shape_and_geoids(tmp_path):
+    out = _build_districts(tmp_path)
+    sen = json.loads((out / "districts" / "sen.json").read_text())
+    assert sen["level"] == "sen"
+    assert sen["snapshot"] == "2026-08-03"
+    assert sen["previous"] == "2026-07-27"
+    assert sen["history_dates"] == ["2026-07-27", "2026-08-03"]
+    units = {u["code"]: u for u in sen["units"]}
+    assert units["SS18"]["geoid"] == "28018"
+    assert units["SS7"]["geoid"] == "28007"
+    assert units["SS18"]["total"] == 2
+    assert units["SS18"]["history"] == [1, 2]
+    assert units["SS18"]["added"] == 1 and units["SS18"]["removed"] == 0
+    assert units["SS18"]["net"] == 1
+    assert units["SS18"]["delta_1wk"] == 1
+
+
+def test_blank_district_codes_counted_not_dropped(tmp_path):
+    out = _build_districts(tmp_path)
+    sen = json.loads((out / "districts" / "sen.json").read_text())
+    # Voter 3 had an empty sen code, so it never became a unit of its own...
+    assert [u["code"] for u in sen["units"]] == ["SS18", "SS7"]
+    # ...and by the latest snapshot that voter is off the roll entirely.
+    assert sen["unassigned"] == 0
+    # SH104 was only ever voter 3's, so it has no current registrants either.
+    rep = json.loads((out / "districts" / "rep.json").read_text())
+    assert [u["code"] for u in rep["units"]] == ["SH78"]
+
+
+def test_unassigned_counts_voters_with_no_district_code(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    _drop(data, "7272026", [
+        (1, "Hinds", "Active", {"sen": "SS18"}),
+        (2, "Hinds", "Active", {"sen": ""}),
+    ])
+    dbp = tmp_path / "t.duckdb"
+    ingest(data, dbp)
+    out = tmp_path / "site"
+    publish(dbp, out)
+    sen = json.loads((out / "districts" / "sen.json").read_text())
+    assert [u["code"] for u in sen["units"]] == ["SS18"]
+    assert sen["unassigned"] == 1

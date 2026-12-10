@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from . import db, reports
+from . import db, geo, reports
 
 
 def slugify(county: str) -> str:
@@ -39,6 +39,35 @@ def _lag(dates: list[str], values: list[int], days: int) -> int | None:
     if abs((_dt.date.fromisoformat(dates[i]) - target).days) > 3:
         return None
     return values[-1] - values[i]
+
+
+DISTRICT_LEVELS = ("cong", "sen", "rep")
+
+
+def _district_file(con, level: str, snapshot_date: _dt.date,
+                   prev: _dt.date | None, dates: list[str]) -> dict:
+    """One ``districts/<level>.json`` payload.
+
+    ``unassigned`` is published rather than dropped: some voters carry no code
+    for a given district type, and a map that hides them misstates its own
+    denominator.
+    """
+    summary = reports.unit_summary(con, snapshot_date, prev, level)
+    series = reports.unit_series(con, level)
+    n = len(dates)
+    units = []
+    for code, row in sorted(summary.items()):
+        hist = series.get(code, [0] * n)[:n]
+        units.append({**row, "geoid": geo.code_to_geoid(level, code),
+                      "history": hist,
+                      "delta_1wk": _lag(dates, hist, 7),
+                      "delta_4wk": _lag(dates, hist, 28)})
+    return {"level": level,
+            "snapshot": snapshot_date.isoformat(),
+            "previous": prev.isoformat() if prev else None,
+            "unassigned": reports.unit_unassigned(con, snapshot_date, level),
+            "history_dates": dates,
+            "units": units}
 
 
 def build(con, snapshot_date: _dt.date | None = None) -> dict:
@@ -97,6 +126,11 @@ def build(con, snapshot_date: _dt.date | None = None) -> dict:
             "regn_trend_12mo": trend.get(county, []),
         }
         files[f"counties/{row['slug']}.json"] = detail
+
+    dates = [s["date"] for s in hist["snapshots"]]
+    for level in DISTRICT_LEVELS:
+        files[f"districts/{level}.json"] = _district_file(
+            con, level, snapshot_date, prev, dates)
     return files
 
 
@@ -108,6 +142,7 @@ def publish(db_path, out_dir: str | Path, snapshot_date: _dt.date | None = None)
     finally:
         con.close()
     (out / "counties").mkdir(parents=True, exist_ok=True)
+    (out / "districts").mkdir(parents=True, exist_ok=True)
     # Drop county files for counties that no longer exist (renames, etc.).
     keep = {out / p for p in files}
     for stale in (out / "counties").glob("*.json"):
