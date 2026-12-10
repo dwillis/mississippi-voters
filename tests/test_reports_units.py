@@ -37,3 +37,17 @@ def test_county_summary_still_keyed_by_county(tmp_path):
     out = reports.county_summary(con, reports.latest_snapshot(con), None)
     assert out["Hinds"]["county"] == "Hinds"
     assert "code" not in out["Hinds"]
+
+
+def test_unit_series_aligned_to_snapshots(tmp_path):
+    con = _con(tmp_path, [
+        ("7272026", [(1, "Hinds", "Active")]),
+        ("832026", [(1, "Hinds", "Active"), (2, "Hinds", "Active")]),
+    ])
+    assert reports.unit_series(con, "cong") == {"USH01": [1, 2]}
+
+
+def test_unit_series_rejects_unknown_column(tmp_path):
+    con = _con(tmp_path, [("7272026", [(1, "Hinds", "Active")])])
+    with pytest.raises(ValueError, match="geography column"):
+        reports.unit_series(con, "first_name")

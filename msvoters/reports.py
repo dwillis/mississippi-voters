@@ -516,6 +516,20 @@ def _unit_col(col: str) -> str:
     return col
 
 
+def unit_series(con, col: str) -> dict[str, list[int]]:
+    """Registered total per unit per snapshot, oldest first, zero-filled."""
+    c = _unit_col(col)
+    dates = snapshot_dates(con)
+    idx = {d: i for i, d in enumerate(dates)}
+    out: dict[str, list[int]] = {}
+    for d, code, n in con.execute(
+        f"SELECT snapshot_date, {c}, COUNT(*) FROM voters "
+        f"WHERE {c} IS NOT NULL AND {c} <> '' GROUP BY ALL"
+    ).fetchall():
+        out.setdefault(code, [0] * len(dates))[idx[d]] = n
+    return out
+
+
 def history(con) -> dict:
     """Per-snapshot headline numbers and per-county totals, oldest first."""
     dates = snapshot_dates(con)
@@ -550,12 +564,7 @@ def history(con) -> dict:
                else "no_history" if party == "No primary history" else "other")
         s[key] += n
 
-    counties: dict[str, list[int]] = {}
-    for d, county, n in con.execute(
-        "SELECT snapshot_date, res_county, COUNT(*) FROM voters "
-        "WHERE res_county IS NOT NULL GROUP BY ALL"
-    ).fetchall():
-        counties.setdefault(county, [0] * len(dates))[idx[d]] = n
+    counties = unit_series(con, "res_county")
 
     for prev, cur in zip(dates, dates[1:]):
         added = con.execute(
