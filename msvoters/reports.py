@@ -66,20 +66,25 @@ def two_most_recent(con) -> tuple[_dt.date, _dt.date]:
 # ---------------------------------------------------------------------------
 
 def snapshots(con) -> Section:
+    # Drive this off the voters table, not the history ingests. A snapshot can
+    # hold a roll with no history file of its own -- the history table only ever
+    # keeps the latest cumulative file, so loading an older one is a step
+    # backwards and is worth skipping -- and an inner join silently hid those
+    # snapshots from the listing even though every other command could see them.
     rows = con.execute(
         """
-        SELECT i.snapshot_date,
+        SELECT v.snapshot_date,
                v.voter_count     AS voters,
                i.row_count       AS history_rows
         FROM (
-            SELECT snapshot_date, row_count
-            FROM ingests WHERE kind = 'history'
-        ) i
-        JOIN (
             SELECT snapshot_date, COUNT(*) AS voter_count
             FROM voters GROUP BY snapshot_date
-        ) v USING (snapshot_date)
-        ORDER BY i.snapshot_date
+        ) v
+        LEFT JOIN (
+            SELECT snapshot_date, row_count
+            FROM ingests WHERE kind = 'history'
+        ) i USING (snapshot_date)
+        ORDER BY v.snapshot_date
         """
     ).fetchall()
     return Section(
