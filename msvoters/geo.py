@@ -40,13 +40,23 @@ def code_to_geoid(level: str, code: str | None) -> str | None:
     return STATE_FIPS + m.group(1).zfill(width) if m else None
 
 
+# Counties the voter file names differently from TIGER, after normalization.
+# Keys are the voter file's spelling, values TIGER's.
+_COUNTY_ALIASES = {
+    "JEFFDAVIS": "JEFFERSONDAVIS",
+}
+
+
 def norm_county(name: str | None) -> str:
     """Uppercase, letters only — so 'De Soto' and 'DeSoto' are the same key.
 
     TIGER and the voter file disagree on county spelling and punctuation, and
-    the join has to survive that.
+    the join has to survive that. A few counties are named differently rather
+    than merely punctuated differently (the voter file's 'Jeff Davis' is
+    TIGER's 'Jefferson Davis'); those go through ``_COUNTY_ALIASES``.
     """
-    return re.sub(r"[^A-Z]", "", (name or "").upper())
+    key = re.sub(r"[^A-Z]", "", (name or "").upper())
+    return _COUNTY_ALIASES.get(key, key)
 
 
 class GeoMismatch(RuntimeError):

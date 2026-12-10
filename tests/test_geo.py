@@ -36,7 +36,7 @@ def test_unknown_level_raises():
 
 def test_county_names_normalize_across_spellings():
     assert geo.norm_county("De Soto") == geo.norm_county("DeSoto")
-    assert geo.norm_county("Jeff Davis") == "JEFFDAVIS"
+    assert geo.norm_county("Jackson") == "JACKSON"
     assert geo.norm_county("st. mary's") == "STMARYS"
     assert geo.norm_county(None) == ""
 
@@ -81,3 +81,10 @@ def test_validate_crosswalk_reports_every_mismatch():
     assert "28123" in msg      # boundary, no data
     assert "bogus" in msg      # not a Senate code at all
     assert "vintage" in msg    # points at the likely cause
+
+
+def test_county_aliases_bridge_different_names():
+    # The voter file says Jeff Davis; TIGER says Jefferson Davis.
+    assert geo.norm_county("Jeff Davis") == geo.norm_county("Jefferson Davis")
+    assert geo.validate_crosswalk("county", ["Jeff Davis"], {"JEFFERSONDAVIS"}) == {
+        "Jeff Davis": "JEFFERSONDAVIS"}
