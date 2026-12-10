@@ -15,7 +15,8 @@ async function getJSON(path) {
 }
 
 function renderChrome(active, latest) {
-  const pages = [["index.html", "This week"], ["counties.html", "Counties"], ["trends.html", "Trends"]];
+  const pages = [["index.html", "This week"], ["maps.html", "Maps"],
+                 ["counties.html", "Counties"], ["trends.html", "Trends"]];
   document.body.insertAdjacentHTML("afterbegin",
     `<header class="site"><div class="in"><a class="brand" href="index.html">Mississippi voter rolls</a><nav>` +
     pages.map(([h, t]) => `<a href="${h}"${h === active ? ' class="on"' : ""}>${t}</a>`).join("") +
