@@ -134,13 +134,34 @@ def build(con, snapshot_date: _dt.date | None = None) -> dict:
     return files
 
 
-def publish(db_path, out_dir: str | Path, snapshot_date: _dt.date | None = None) -> dict:
+def _check_boundaries(files: dict, geo_dir: Path) -> None:
+    """Fail if a boundary file is present but disagrees with the data.
+
+    Absent boundary files are fine — they are built out of band by
+    ``scripts/build_geo.sh`` and the site degrades to tables without them.
+    """
+    checks = [("county", "counties.topo.json",
+               [c["county"] for c in files["latest.json"]["counties"]])]
+    checks += [(level, f"{level}.topo.json",
+                [u["code"] for u in files[f"districts/{level}.json"]["units"]])
+               for level in DISTRICT_LEVELS]
+    for level, name, codes in checks:
+        path = geo_dir / name
+        if path.exists():
+            geo.validate_crosswalk(level, codes, geo.topology_keys(path, level))
+
+
+def publish(db_path, out_dir: str | Path, snapshot_date: _dt.date | None = None,
+            geo_dir: str | Path = "docs/geo") -> dict:
     out = Path(out_dir)
     con = db.connect(db_path)
     try:
         files = build(con, snapshot_date)
     finally:
         con.close()
+    # Before anything is written, so a vintage mismatch leaves the published
+    # site untouched rather than half-updated.
+    _check_boundaries(files, Path(geo_dir))
     (out / "counties").mkdir(parents=True, exist_ok=True)
     (out / "districts").mkdir(parents=True, exist_ok=True)
     # Drop county files for counties that no longer exist (renames, etc.).

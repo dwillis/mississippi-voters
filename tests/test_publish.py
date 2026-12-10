@@ -2,7 +2,9 @@
 
 import json
 
-from msvoters import db
+import pytest
+
+from msvoters import db, geo
 from msvoters.ingest import ingest
 from msvoters.publish import publish, slugify
 
@@ -160,3 +162,55 @@ def test_unassigned_counts_voters_with_no_district_code(tmp_path):
     sen = json.loads((out / "districts" / "sen.json").read_text())
     assert [u["code"] for u in sen["units"]] == ["SS18"]
     assert sen["unassigned"] == 1
+
+
+def _geo_dir(tmp_path, name, props, prop="GEOID"):
+    gdir = tmp_path / "geo"
+    gdir.mkdir(exist_ok=True)
+    (gdir / name).write_text(json.dumps({
+        "type": "Topology", "arcs": [],
+        "objects": {"units": {"type": "GeometryCollection", "geometries": [
+            {"type": "Polygon", "arcs": [], "properties": {prop: v}} for v in props]}},
+    }))
+    return gdir
+
+
+def test_publish_raises_when_boundaries_disagree(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    _drop(data, "7272026", [(1, "Hinds", "Active", {"sen": "SS18"})])
+    dbp = tmp_path / "t.duckdb"
+    ingest(data, dbp)
+    gdir = _geo_dir(tmp_path, "sen.topo.json", ["28099"])
+    with pytest.raises(geo.GeoMismatch, match="28018"):
+        publish(dbp, tmp_path / "site", geo_dir=gdir)
+
+
+def test_publish_writes_nothing_when_boundaries_disagree(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    _drop(data, "7272026", [(1, "Hinds", "Active", {"sen": "SS18"})])
+    dbp = tmp_path / "t.duckdb"
+    ingest(data, dbp)
+    gdir = _geo_dir(tmp_path, "sen.topo.json", ["28099"])
+    out = tmp_path / "site"
+    with pytest.raises(geo.GeoMismatch):
+        publish(dbp, out, geo_dir=gdir)
+    assert not (out / "latest.json").exists()
+
+
+def test_publish_accepts_matching_boundaries(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    _drop(data, "7272026", [(1, "Hinds", "Active", {"sen": "SS18"})])
+    dbp = tmp_path / "t.duckdb"
+    ingest(data, dbp)
+    gdir = _geo_dir(tmp_path, "sen.topo.json", ["28018"])
+    _geo_dir(tmp_path, "counties.topo.json", ["Hinds"], prop="NAME")
+    res = publish(dbp, tmp_path / "site", geo_dir=gdir)
+    assert res["snapshot"] == "2026-07-27"
+
+
+def test_publish_skips_validation_when_no_boundaries(tmp_path):
+    out = _build_districts(tmp_path)
+    assert (out / "districts" / "sen.json").exists()
