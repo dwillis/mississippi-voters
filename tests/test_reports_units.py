@@ -1,11 +1,13 @@
 """Tests for groupable-geography aggregation in reports."""
 
+import datetime as _dt
+
 import pytest
 
 from msvoters import db as dbmod
 from msvoters import reports
 from msvoters.ingest import ingest
-from test_publish import _drop  # tests/ is on sys.path; it is not a package
+from test_publish import _drop, _voters  # tests/ is on sys.path; it is not a package
 
 
 def _con(tmp_path, drops):
@@ -51,3 +53,31 @@ def test_unit_series_rejects_unknown_column(tmp_path):
     con = _con(tmp_path, [("7272026", [(1, "Hinds", "Active")])])
     with pytest.raises(ValueError, match="geography column"):
         reports.unit_series(con, "first_name")
+
+
+def test_snapshots_lists_a_roll_that_has_no_history_file(tmp_path):
+    """A voters-only load must still show up in ``msvoters snapshots``.
+
+    ``voting_history`` keeps only the latest cumulative file, so loading an
+    older one walks the table backwards and is worth skipping. The listing used
+    to inner-join the history ingests, which hid those snapshots entirely even
+    though every other command could see them.
+    """
+    data = tmp_path / "data"
+    data.mkdir()
+    _drop(data, "7272026", [(1, "Hinds", "Active"), (2, "Hinds", "Active")])
+    # A roll with no history file beside it.
+    (data / "Weekly Distribution_kkirkpatrick_832026_94.csv").write_text(
+        _voters([(1, "Hinds", "Active"), (2, "Hinds", "Active"), (3, "De Soto", "Active")])
+    )
+    dbp = tmp_path / "t.duckdb"
+    ingest(data, dbp)
+    con = dbmod.connect(dbp)
+
+    rows = {r[0]: r[1:] for r in reports.snapshots(con).rows}
+    assert sorted(rows) == [_dt.date(2026, 7, 27), _dt.date(2026, 8, 3)]
+    assert rows[_dt.date(2026, 7, 27)][0] == 2
+    assert rows[_dt.date(2026, 8, 3)][0] == 3
+    # Nothing to report for the history column, not a missing row.
+    assert rows[_dt.date(2026, 8, 3)][1] is None
+    assert rows[_dt.date(2026, 7, 27)][1] is not None
