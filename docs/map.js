@@ -54,6 +54,9 @@ function topoPaths(shapes, w, h, pad = 4) {
 // Ramps live in site.css so light and dark swap in one place.
 const ramp = (name) => css(name).split(/\s+/).filter(Boolean);
 
+// Quantile of |value| that the diverging domain is anchored on.
+const DIVERGING_CLIP = 0.98;
+
 // Binned, not continuous: easier to read and to legend. A diverging scale is
 // forced symmetric about zero, so a colour means the same magnitude on either
 // side. Expects an odd-length ramp with a neutral middle step.
@@ -63,7 +66,13 @@ function binScale(values, colors, diverging) {
   if (!v.length) return { colors, bins: [], diverging, color: () => nodata };
   let bins;
   if (diverging) {
-    const m = Math.max(Math.abs(v[0]), Math.abs(v[v.length - 1])) || 1;
+    // Anchor the domain on a high quantile of |value|, not the maximum: one
+    // outlier district would otherwise push every other unit into the neutral
+    // middle bin and blank the map. Anything beyond it saturates the end bins,
+    // which the legend already reads as "<= first" and "> last".
+    const abs = v.map(Math.abs).sort((a, b) => a - b);
+    const m = abs[Math.floor(DIVERGING_CLIP * (abs.length - 1))]
+              || abs[abs.length - 1] || 1;
     const n = (colors.length - 1) / 2;
     bins = [];
     for (let i = n; i >= 1; i--) bins.push(-m * i / (n + 1));
